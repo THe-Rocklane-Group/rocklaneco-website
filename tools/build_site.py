@@ -132,21 +132,18 @@ write(os.path.join("js", "site.js"), """// Header shrink, menu toggle, footer ye
   onScroll();
   window.addEventListener('scroll', onScroll, { passive: true });
 
-  // GA4 phone clicks on any tel: link. Runs before the reveal return below so it is
-  // not skipped when motion is reduced. The customer area (/portal and /portal/*)
-  // never loads gtag and must not send events. /portal-terms is a public page.
+  // GA4 phone clicks on any tel: link, including the customer portal and staff admin.
+  // The only parameter is link_url (the tel: href). Runs before the reveal return
+  // below so it is not skipped when motion is reduced.
   // typeof + try: an ad blocker that removes or breaks gtag must not throw.
-  var path = location.pathname;
-  if (path !== '/portal' && path.indexOf('/portal/') !== 0) {
-    document.addEventListener('click', function (e) {
-      var a = e.target && e.target.closest && e.target.closest('a');
-      if (!a) return;
-      var href = a.getAttribute('href') || '';
-      if (href.toLowerCase().indexOf('tel:') !== 0) return;
-      if (typeof gtag !== 'function') return;
-      try { gtag('event', 'phone_click', { link_url: a.href || href }); } catch (err) {}
-    });
-  }
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a');
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    if (href.toLowerCase().indexOf('tel:') !== 0) return;
+    if (typeof gtag !== 'function') return;
+    try { gtag('event', 'phone_click', { link_url: a.href || href }); } catch (err) {}
+  });
 
   // Reveal on scroll: only when motion is allowed and IntersectionObserver exists.
   // Anything already on screen is shown at once; CSS hides .reveal only under .js-reveal.

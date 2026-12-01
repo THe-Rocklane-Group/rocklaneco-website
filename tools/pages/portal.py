@@ -1,4 +1,8 @@
-"""Customer portal shell. Body, IDs, classes, CSP head and script tag must stay UNCHANGED (portal/portal.js depends on them)."""
+"""Customer portal shell. Body, IDs, classes and the portal.js script tag must stay unchanged.
+
+portal_csp() keeps the Firebase, Apps Script, YouTube and font sources and adds the
+GA4 hosts plus the hash of the sanitized analytics snippet.
+"""
 from site_common import *
 
 PATH = "/portal"
@@ -12,11 +16,7 @@ SITEMAP = False
 SCRIPTS = '\n  <script type="module" src="/portal/portal.js"></script>'
 
 
-CSP = ("default-src 'self'; script-src 'self' https://www.gstatic.com; "
-       "connect-src 'self' https://*.googleapis.com https://script.google.com https://script.googleusercontent.com; "
-       "frame-src https://www.youtube-nocookie.com https://*.firebaseapp.com; "
-       "img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'")
+CSP = portal_csp()
 PORTAL_HEAD = f'\n  <meta http-equiv="Content-Security-Policy" content="{CSP}">\n  <meta name="referrer" content="strict-origin-when-cross-origin">'
 
 SETUP_VIEW = """        <div class="view" id="v-setup" hidden>
