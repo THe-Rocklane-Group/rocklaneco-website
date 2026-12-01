@@ -27,6 +27,11 @@ form.addEventListener("submit", async (ev) => {
     if (!out.ok) throw new Error(out.error);
     form.reset();
     show("Thank you. We received your request and emailed you a confirmation. Our team will contact you within one business day.", "ok");
+    // GA4 lead. Only this success branch (Apps Script returned out.ok). Nothing from the
+    // form is sent. A blocked or broken gtag must not fall through to the error message.
+    if (typeof gtag === "function") {
+      try { gtag("event", "generate_lead"); } catch (ignore) {}
+    }
   } catch (e) {
     show((e && e.message) || "We couldn't send your request. Please call (317) 898-8696.", "error");
   }

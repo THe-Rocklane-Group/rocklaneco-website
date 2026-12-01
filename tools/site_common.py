@@ -398,6 +398,32 @@ SERVICE_AREA = service_area()
 
 
 # ---------------------------------------------------------------- document chrome
+# GA4 measurement for the public marketing site. Not used under /portal/.
+GA_ID = "G-DRVFEMV3E4"
+
+
+def _ga_head(path):
+    """GA4 gtag.js for a public page, or "" for the customer area.
+
+    Excluded: /portal and anything under /portal/ (customer portal and staff admin).
+    Included: /portal-terms, which is a public legal page and not under /portal/.
+    Redirect stubs are not built here, so they never get a tag. An instant refresh
+    would otherwise record a page view and then the destination would record another.
+    """
+    if path == "/portal" or path.startswith("/portal/"):
+        return ""
+    src = "https://www.googletagmanager.com/gtag/js?id=" + GA_ID
+    return """
+  <!-- Google tag (gtag.js) -->
+  <script async src="%s"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', '%s');
+  </script>""" % (src, GA_ID)
+
+
 def page(path, title, desc, body, current, head="", scripts="", index=True, css=""):
     cur = ' aria-current="page"'
     nav = "\n".join('          <li><a href="%s"%s>%s</a></li>' % (h, cur if h == current else "", t)
@@ -408,11 +434,12 @@ def page(path, title, desc, body, current, head="", scripts="", index=True, css=
                 else '\n  <meta name="robots" content="noindex, nofollow">')
     schema = json.dumps(SCHEMA, indent=2)
     style = f"\n  <style>\n{css.strip()}\n  </style>" if css.strip() else ""
+    ga = _ga_head(path)
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">{ga}
   <title>{title}</title>
   <meta name="description" content="{desc}">{meta_idx}{head}
   <meta name="theme-color" content="#1E5AA8">

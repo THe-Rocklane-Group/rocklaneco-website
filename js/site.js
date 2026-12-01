@@ -1,4 +1,4 @@
-// Header shrink, menu toggle, footer year and scroll reveal.
+// Header shrink, menu toggle, footer year, scroll reveal and phone-click analytics.
 // Menu: opening moves focus to the first link; Escape closes and returns focus to the toggle;
 // focus leaving the menu (and its toggle) closes it, so tab order never runs on behind it.
 // Kept out of the HTML so pages work with a strict CSP. Content is visible without JS.
@@ -44,6 +44,22 @@
   }
   onScroll();
   window.addEventListener('scroll', onScroll, { passive: true });
+
+  // GA4 phone clicks on any tel: link. Runs before the reveal return below so it is
+  // not skipped when motion is reduced. The customer area (/portal and /portal/*)
+  // never loads gtag and must not send events. /portal-terms is a public page.
+  // typeof + try: an ad blocker that removes or breaks gtag must not throw.
+  var path = location.pathname;
+  if (path !== '/portal' && path.indexOf('/portal/') !== 0) {
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest && e.target.closest('a');
+      if (!a) return;
+      var href = a.getAttribute('href') || '';
+      if (href.toLowerCase().indexOf('tel:') !== 0) return;
+      if (typeof gtag !== 'function') return;
+      try { gtag('event', 'phone_click', { link_url: a.href || href }); } catch (err) {}
+    });
+  }
 
   // Reveal on scroll: only when motion is allowed and IntersectionObserver exists.
   // Anything already on screen is shown at once; CSS hides .reveal only under .js-reveal.

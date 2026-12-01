@@ -85,6 +85,39 @@ for f in pages:
     if "fn-ref" in t and 'id="fn-1"' not in t:
         fail.append(f"{f}: footnote marker without footnote")
 
+# GA4: one tag on every public page, none on the customer portal or instant redirects.
+GA_ID = "G-DRVFEMV3E4"
+GA_SRC = "https://www.googletagmanager.com/gtag/js?id=" + GA_ID
+for f in sorted(glob.glob("*.html") + glob.glob("portal/*.html")):
+    t = open(f, encoding="utf-8").read()
+    rel = f.replace("\\", "/")
+    excluded = rel.startswith("portal/") or 'http-equiv="refresh"' in t
+    n = t.count(GA_SRC)
+    if excluded:
+        if n or "googletagmanager.com" in t or GA_ID in t:
+            fail.append(f"{rel}: analytics tag on a portal or redirect page")
+    elif n != 1 or t.count("gtag('config', '%s')" % GA_ID) != 1:
+        fail.append(f"{rel}: expected one GA4 tag, found {n}")
+
+priv = open("privacy-policy.html", encoding="utf-8").read()
+if "The public website uses Google Analytics, which sets cookies to help us understand site traffic and measure inquiries. It sets no other cookies." not in priv:
+    fail.append("privacy-policy.html: missing Google Analytics disclosure")
+
+sitejs = open("js/site.js", encoding="utf-8").read()
+if "phone_click" not in sitejs or "link_url" not in sitejs or "typeof gtag" not in sitejs:
+    fail.append("js/site.js: phone_click tracking missing or unguarded")
+if "path !== '/portal'" not in sitejs or "path.indexOf('/portal/')" not in sitejs:
+    fail.append("js/site.js: portal paths are not excluded from phone_click")
+
+est = open("js/estimate.js", encoding="utf-8").read()
+if est.count('gtag("event", "generate_lead")') != 1 or "typeof gtag" not in est:
+    fail.append("js/estimate.js: generate_lead missing, duplicated, or unguarded")
+ok_at = est.find("if (!out.ok)")
+ev_at = est.find('gtag("event", "generate_lead")')
+catch_at = est.find("} catch (e) {")
+if ok_at < 0 or ev_at < ok_at or catch_at < ev_at:
+    fail.append("js/estimate.js: generate_lead must run only after out.ok, before the error catch")
+
 for w in sorted(warn):
     print("warn  undefined class", w)
 for x in fail:
