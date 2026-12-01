@@ -1,13 +1,15 @@
 /**
  * Rocklane Co. — website + customer portal mail and file service.
  *
- * Runs free inside Rocklane's Google Workspace, deployed as a web app from the
- * rocklane@rocklaneco.com account ("Execute as: Me", "Who has access: Anyone").
+ * Runs inside Rocklane's Google Workspace as a web app ("Execute as: Me",
+ * "Who has access: Anyone"). MailApp sends as the account that deployed it.
+ * See README.md → "Apps Script" for that account and how to change From.
  *
- *  - estimate : website estimate form → email to rocklane@, confirmation to the
- *               customer, row in the "Estimate requests" sheet.
- *  - signup   : new portal account → email to rocklane@, acknowledgement to the
- *               customer, row in the "Portal accounts" sheet.
+ *  - estimate : website estimate form → email to rocklane@ only, row in the
+ *               "Estimate requests" sheet. The submitter is not emailed.
+ *  - signup   : new portal account → email to rocklane@ only, row in the
+ *               "Portal accounts" sheet. The submitter is not emailed.
+ *               Firebase still sends its own address-verification email.
  *  - upload   : customer/staff photo or document → saved in a private Drive
  *               folder for that job; office is emailed.
  *  - download : returns a file from the job's Drive folder to an authorized user.
@@ -111,6 +113,9 @@ function footer_() {
   return '\n\n' + COMPANY + ' | ' + PHONE + '\n1690 S. Franklin Rd., Indianapolis, IN 46239\n' +
     'Mon–Fri 9 AM–4 PM ET\n' + SITE;
 }
+// From is the Google account that deployed this web app. MailApp cannot set a
+// different From address; `name` is only the display name. Reply-To is kept:
+// noReply would send as noreply@rocklaneco.com and drop Reply-To.
 function send_(to, subject, text, replyTo) {
   var opts = { name: COMPANY };
   if (replyTo) opts.replyTo = replyTo;
@@ -143,12 +148,6 @@ function estimate_(b) {
     'Name: ' + r.name + '\nEmail: ' + r.email + '\nPhone: ' + r.phone +
     '\nProperty: ' + r.address + '\nProject: ' + r.project + '\n\n' + r.details +
     '\n\nReceived ' + nowET_() + '. Reply to this email to answer the customer.', r.email);
-
-  send_(r.email, 'We received your estimate request — ' + COMPANY,
-    'Hi ' + r.name + ',\n\nThank you for contacting ' + COMPANY + '. We received your request for ' +
-    (r.project || 'an estimate').toLowerCase() + ' at ' + r.address + '. A member of our team will ' +
-    'contact you within one business day to schedule a time to look at the property.\n\n' +
-    'Need us sooner? Call the office at ' + PHONE + '.' + footer_());
   return { ok: true };
 }
 
@@ -220,14 +219,6 @@ function signup_(b) {
     'Approval is automatic: if this email is already listed on their job, they can see it as soon as ' +
     'they verify their email. If not, open the staff page and add ' + user.email + ' to their job:\n' +
     SITE + '/portal/staff', user.email);
-
-  send_(user.email, 'Your ' + COMPANY + ' customer portal account',
-    'Hi ' + p.name + ',\n\nThank you for creating a ' + COMPANY + ' customer portal account. ' +
-    'Please confirm your email address using the separate verification email we sent.\n\n' +
-    'Once your email is confirmed and your project is linked to your account, you will be able to ' +
-    'check its status, share photos and documents with our team, and view your project videos at ' +
-    SITE + '/portal\n\nIf your project is not showing yet, our office has been notified and will ' +
-    'link it within one business day.' + footer_());
   return { ok: true };
 }
 
