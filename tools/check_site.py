@@ -100,7 +100,7 @@ for f in sorted(glob.glob("*.html") + glob.glob("portal/*.html")):
         fail.append(f"{rel}: expected one GA4 tag, found {n}")
 
 priv = open("privacy-policy.html", encoding="utf-8").read()
-if "We use Google Analytics to understand site traffic and measure inquiries, and it uses cookies." not in priv:
+if "The public website uses Google Analytics, which sets cookies to help us understand site traffic and measure inquiries. It sets no other cookies." not in priv:
     fail.append("privacy-policy.html: missing Google Analytics disclosure")
 
 sitejs = open("js/site.js", encoding="utf-8").read()
