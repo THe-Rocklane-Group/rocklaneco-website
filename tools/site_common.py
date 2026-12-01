@@ -437,11 +437,12 @@ def _portal_ga_js():
 
     The Google tag also sends its own page_view from document.location (query
     string included) and document.referrer. send_page_view does not turn that
-    hit off, so collect requests are rewritten before they leave the browser.
-    A second page_view is dropped. Form auto-events (form_start, form_submit)
-    are dropped too: the tag has no config flag for them, and the portal forms
-    collect names, email, phone and addresses. This script does not listen for
-    pushState; portal screens change the hash, which is never copied into a hit.
+    hit off. Batched hits are one event per line in the POST body (fetch with
+    keepalive, or sendBeacon). Each line is scrubbed on its own. form_start and
+    form_submit lines are dropped. URL parameter values keep only origin and
+    pathname. A second page_view for the same path is dropped. This script does
+    not listen for pushState; portal screens change the hash, which is never
+    copied into a hit.
     """
     return r"""window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
@@ -501,48 +502,128 @@ gtag('js', new Date());
     return params;
   }
 
-  function scrubUrl(raw) {
-    var parsed;
-    try { parsed = new URL(String(raw), location.origin); }
-    catch (ignore) { return raw; }
-    var host = parsed.hostname;
-    var collect = /(^|\.)google-analytics\.com$/.test(host) || /(^|\.)analytics\.google\.com$/.test(host);
-    if (!collect || parsed.pathname.indexOf('collect') === -1) return raw;
-    if (!scrubParams(parsed.searchParams)) return null;
+  function isCollectUrl(raw) {
+    try {
+      var parsed = new URL(String(raw), location.origin);
+      var host = parsed.hostname;
+      var analytics = /(^|\.)google-analytics\.com$/.test(host) || /(^|\.)analytics\.google\.com$/.test(host);
+      return analytics && parsed.pathname.indexOf('collect') !== -1;
+    } catch (ignore) { return false; }
+  }
+
+  function stripDroppedEvent(params) {
+    var drop = [];
+    params.forEach(function (value, key) {
+      if (key === 'en' || key.indexOf('ep.') === 0 || key.indexOf('epn.') === 0) drop.push(key);
+    });
+    drop.forEach(function (key) { params.delete(key); });
+    params.set('dl', pageLoc());
+    params.set('dr', ref);
+    params.set('dt', pageTitle());
+  }
+
+  function scrubCollectUrl(raw) {
+    var parsed = new URL(String(raw), location.origin);
+    parsed.hash = '';
+    if (!scrubParams(parsed.searchParams)) stripDroppedEvent(parsed.searchParams);
+    parsed.hash = '';
     return parsed.toString();
+  }
+
+  function urlHasEvent(raw) {
+    try { return new URL(String(raw), location.origin).searchParams.has('en'); }
+    catch (ignore) { return false; }
+  }
+
+  // One GA4 event per line. URLSearchParams on the whole body would merge lines.
+  function scrubBody(text) {
+    var lines = String(text).split(/\r\n|\n|\r/);
+    var kept = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i]) continue;
+      var params = scrubParams(new URLSearchParams(lines[i]));
+      if (!params) continue;
+      kept.push(params.toString());
+    }
+    if (!kept.length) return null;
+    return kept.join('\n');
+  }
+
+  function readBody(body) {
+    if (body == null) return Promise.resolve(null);
+    if (typeof body === 'string') return Promise.resolve(body);
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) return Promise.resolve(body.toString());
+    if (typeof Blob !== 'undefined' && body instanceof Blob && body.text) return body.text();
+    if (typeof ArrayBuffer !== 'undefined' && body instanceof ArrayBuffer) return Promise.resolve(new TextDecoder().decode(body));
+    if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(body)) return Promise.resolve(new TextDecoder().decode(body));
+    return Promise.resolve(undefined);
   }
 
   if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
     var sendBeacon = navigator.sendBeacon;
     navigator.sendBeacon = function (url, data) {
-      var next = scrubUrl(url);
-      if (!next) return true;
-      if (typeof data === 'string' && data.indexOf('=') !== -1) {
-        var body = scrubParams(new URLSearchParams(data));
-        data = body ? body.toString() : '';
-      } else if (typeof URLSearchParams !== 'undefined' && data instanceof URLSearchParams) {
-        data = scrubParams(data) || new URLSearchParams();
-      }
-      return sendBeacon.call(navigator, next, data);
+      if (!isCollectUrl(url)) return sendBeacon.call(navigator, url, data);
+      var text = null;
+      if (typeof data === 'string') text = data;
+      else if (typeof URLSearchParams !== 'undefined' && data instanceof URLSearchParams) text = data.toString();
+      else if (data) return true;
+      var next = scrubCollectUrl(url);
+      var body = text ? scrubBody(text) : null;
+      if (!urlHasEvent(next) && !body) return true;
+      return sendBeacon.call(navigator, next, body || '');
     };
   }
   if (window.fetch) {
     var fetchHit = window.fetch;
     window.fetch = function (input, init) {
-      if (typeof input === 'string') {
-        var next = scrubUrl(input);
-        if (!next) return Promise.resolve(new Response());
-        input = next;
-      }
-      return fetchHit.call(window, input, init);
+      var url = typeof input === 'string' ? input : (input && input.url);
+      if (!url || !isCollectUrl(url)) return fetchHit.apply(window, arguments);
+      var bodySource;
+      if (init && Object.prototype.hasOwnProperty.call(init, 'body')) bodySource = readBody(init.body);
+      else if (typeof Request !== 'undefined' && input instanceof Request) bodySource = input.clone().text();
+      else bodySource = Promise.resolve(null);
+      return bodySource.then(function (text) {
+        if (text === undefined) return new Response();
+        var next = scrubCollectUrl(url);
+        var body = text ? scrubBody(text) : null;
+        if (!urlHasEvent(next) && !body) return new Response();
+        var nextInit = Object.assign({}, init || {});
+        if (typeof Request !== 'undefined' && input instanceof Request) {
+          if (!nextInit.method) nextInit.method = input.method;
+          if (!nextInit.headers) nextInit.headers = input.headers;
+          if (!nextInit.credentials && input.credentials) nextInit.credentials = input.credentials;
+          if (input.keepalive) nextInit.keepalive = true;
+        }
+        var method = nextInit.method || 'GET';
+        if (method === 'GET' || method === 'HEAD') delete nextInit.body;
+        else nextInit.body = body || '';
+        return fetchHit.call(window, next, nextInit);
+      }, function () { return new Response(); });
     };
   }
   if (typeof XMLHttpRequest !== 'undefined') {
     var xhrOpen = XMLHttpRequest.prototype.open;
+    var xhrSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
-      var next = scrubUrl(url);
-      arguments[1] = next || 'about:blank';
-      return xhrOpen.apply(this, arguments);
+      if (!isCollectUrl(url)) {
+        this.__rlCollect = '';
+        return xhrOpen.apply(this, arguments);
+      }
+      var next = scrubCollectUrl(url);
+      this.__rlCollect = next;
+      var args = Array.prototype.slice.call(arguments);
+      args[1] = next;
+      return xhrOpen.apply(this, args);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (!this.__rlCollect) return xhrSend.apply(this, arguments);
+      var text = null;
+      if (typeof body === 'string') text = body;
+      else if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) text = body.toString();
+      else if (body) return;
+      var scrubbed = text ? scrubBody(text) : null;
+      if (!urlHasEvent(this.__rlCollect) && !scrubbed) return;
+      return xhrSend.call(this, scrubbed || '');
     };
   }
 
@@ -580,8 +661,9 @@ def portal_csp():
     """Portal Content-Security-Policy, plus the hosts and script hash the GA4 tag needs.
 
     The Firebase, Apps Script, YouTube and font sources are unchanged. The inline
-    config is allowed by hash, not by unsafe-inline. google-analytics.com is the
-    collect host the tag beacons to; the loader itself is googletagmanager.com.
+    config is allowed by hash, not by unsafe-inline. connect-src allows the
+    googletagmanager.com loader and the google-analytics.com collect hosts.
+    img-src does not, so an image-pixel fallback cannot send a hit.
     """
     sha = _csp_sha256(_portal_ga_script_text())
     return (
@@ -591,7 +673,7 @@ def portal_csp():
         "https://script.googleusercontent.com https://www.googletagmanager.com "
         "https://*.google-analytics.com https://*.analytics.google.com; "
         "frame-src https://www.youtube-nocookie.com https://*.firebaseapp.com; "
-        "img-src 'self' data: blob: https://www.googletagmanager.com https://*.google-analytics.com; "
+        "img-src 'self' data: blob:; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'"
     ) % sha

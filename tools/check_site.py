@@ -139,6 +139,8 @@ for f in sorted(glob.glob("*.html") + glob.glob("portal/*.html")):
             fail.append(f"{rel}: page_referrer is not reduced to origin + pathname")
         if "sendBeacon" not in inline or "google-analytics" not in inline or "lastPageView" not in inline:
             fail.append(f"{rel}: portal collect URLs are not rewritten before they are sent")
+        if "scrubBody" not in inline or r"split(/\r\n|\n|\r/)" not in inline or "instanceof Request" not in inline:
+            fail.append(f"{rel}: fetch and beacon bodies are not scrubbed per event line")
         if "form_start" not in inline or "form_submit" not in inline:
             fail.append(f"{rel}: portal does not drop automatic form events")
         if re.search(r"gtag\(\s*['\"]event['\"][\s\S]{0,80}user_id", inline):
@@ -155,6 +157,7 @@ for f in sorted(glob.glob("*.html") + glob.glob("portal/*.html")):
         policy = csp_m.group(1)
         script_src = _csp_directive(policy, "script-src")
         connect_src = _csp_directive(policy, "connect-src")
+        img_src = _csp_directive(policy, "img-src")
         digest = "sha256-" + base64.b64encode(hashlib.sha256(inline.encode("utf-8")).digest()).decode("ascii")
         if digest not in script_src:
             fail.append(f"{rel}: CSP script hash does not match the analytics snippet")
@@ -162,6 +165,8 @@ for f in sorted(glob.glob("*.html") + glob.glob("portal/*.html")):
             fail.append(f"{rel}: script-src must allow the Google tag by host and hash, not unsafe-inline")
         if "https://*.google-analytics.com" not in connect_src or "https://www.googletagmanager.com" not in connect_src:
             fail.append(f"{rel}: connect-src does not allow the analytics collect host")
+        if "google-analytics" in img_src or "googletagmanager" in img_src:
+            fail.append(f"{rel}: img-src must not allow an analytics image pixel")
         # The tag is after the policy, so the policy applies to it.
         if t.find("Content-Security-Policy") > t.find(GA_SRC):
             fail.append(f"{rel}: Google tag is before the Content-Security-Policy")
