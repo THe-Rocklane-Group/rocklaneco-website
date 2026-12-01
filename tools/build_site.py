@@ -67,6 +67,7 @@ for p in PAGES:
 
 for old, new in REDIRECTS.items():
     dest = REDIRECT_TITLES.get(new, new)
+    # No GA tag. These pages refresh immediately, and the destination already counts the visit.
     write(old + ".html", f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -84,7 +85,7 @@ write("robots.txt", f"User-agent: *\nAllow: /\nDisallow: /portal/\n\nSitemap: {D
 
 write("CNAME", "rocklaneco.com")  # no trailing newline, matching the file GitHub Pages wrote
 
-write(os.path.join("js", "site.js"), """// Header shrink, menu toggle, footer year and scroll reveal.
+write(os.path.join("js", "site.js"), """// Header shrink, menu toggle, footer year, scroll reveal and phone-click analytics.
 // Menu: opening moves focus to the first link; Escape closes and returns focus to the toggle;
 // focus leaving the menu (and its toggle) closes it, so tab order never runs on behind it.
 // Kept out of the HTML so pages work with a strict CSP. Content is visible without JS.
@@ -131,6 +132,22 @@ write(os.path.join("js", "site.js"), """// Header shrink, menu toggle, footer ye
   onScroll();
   window.addEventListener('scroll', onScroll, { passive: true });
 
+  // GA4 phone clicks on any tel: link. Runs before the reveal return below so it is
+  // not skipped when motion is reduced. The customer area (/portal and /portal/*)
+  // never loads gtag and must not send events. /portal-terms is a public page.
+  // typeof + try: an ad blocker that removes or breaks gtag must not throw.
+  var path = location.pathname;
+  if (path !== '/portal' && path.indexOf('/portal/') !== 0) {
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest && e.target.closest('a');
+      if (!a) return;
+      var href = a.getAttribute('href') || '';
+      if (href.toLowerCase().indexOf('tel:') !== 0) return;
+      if (typeof gtag !== 'function') return;
+      try { gtag('event', 'phone_click', { link_url: a.href || href }); } catch (err) {}
+    });
+  }
+
   // Reveal on scroll: only when motion is allowed and IntersectionObserver exists.
   // Anything already on screen is shown at once; CSS hides .reveal only under .js-reveal.
   var items = [].slice.call(document.querySelectorAll('.reveal'));
@@ -176,6 +193,11 @@ form.addEventListener("submit", async (ev) => {
     if (!out.ok) throw new Error(out.error);
     form.reset();
     show("Thank you. We received your request and emailed you a confirmation. Our team will contact you within one business day.", "ok");
+    // GA4 lead. Only this success branch (Apps Script returned out.ok). Nothing from the
+    // form is sent. A blocked or broken gtag must not fall through to the error message.
+    if (typeof gtag === "function") {
+      try { gtag("event", "generate_lead"); } catch (ignore) {}
+    }
   } catch (e) {
     show((e && e.message) || "We couldn't send your request. Please call (317) 898-8696.", "error");
   }
