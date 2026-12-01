@@ -6,8 +6,212 @@
   <title>Customer Portal | Rocklane Co.</title>
   <meta name="description" content="Sign in to check your Rocklane Co. project status, share photos and documents, and view project videos.">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; connect-src 'self' https://*.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://www.youtube-nocookie.com https://*.firebaseapp.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://www.googletagmanager.com 'sha256-swQmZAwk//bc1QmTpY58ypfOheb9WzVMxDQ55CqoPmM='; connect-src 'self' https://*.googleapis.com https://script.google.com https://script.googleusercontent.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; frame-src https://www.youtube-nocookie.com https://*.firebaseapp.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-DRVFEMV3E4"></script>
+  <script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+(function () {
+  function pageLoc() { return location.origin + location.pathname; }
+  function pageTitle() {
+    return location.pathname.indexOf('/portal/staff') === 0 ? 'Staff Portal' : 'Customer Portal';
+  }
+  var ref = '';
+  try {
+    if (document.referrer) {
+      var referrerUrl = new URL(document.referrer);
+      ref = referrerUrl.origin + referrerUrl.pathname;
+    }
+  } catch (ignore) { ref = ''; }
+  var loc = pageLoc();
+  var title = pageTitle();
+  var lastPageView = '';
+
+  function originPath(value) {
+    try {
+      var parsed = new URL(value, location.origin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.origin + parsed.pathname;
+    } catch (ignore) { return ''; }
+  }
+
+  function scrubParams(params) {
+    var en = params.get('en') || '';
+    if (en === 'form_start' || en === 'form_submit') return null;
+    if (en === 'page_view') {
+      var signature = pageLoc() + ' ' + pageTitle();
+      if (signature === lastPageView) return null;
+      lastPageView = signature;
+    }
+    var entries = [];
+    params.forEach(function (value, key) { entries.push([key, value]); });
+    var drop = [];
+    entries.forEach(function (entry) {
+      var key = entry[0], value = entry[1];
+      if (key === 'dl' || key === 'dr' || key === 'dt') return;
+      if (key === 'uid' || key === 'user_id' || key.indexOf('user_data') !== -1) { drop.push(key); return; }
+      if (/^https?:\/\//i.test(value) || (value.charAt(0) === '/' && (value.indexOf('?') !== -1 || value.indexOf('#') !== -1))) {
+        var cleaned = originPath(value);
+        if (cleaned) params.set(key, cleaned);
+        else drop.push(key);
+        return;
+      }
+      if (value.indexOf('@') !== -1 || value.indexOf('?') !== -1 || value.indexOf('#') !== -1) drop.push(key);
+      else if (/oobCode|apiKey|access_token|id_token|refresh_token/i.test(value)) drop.push(key);
+    });
+    drop.forEach(function (key) { params.delete(key); });
+    params.set('dl', pageLoc());
+    params.set('dr', ref);
+    params.set('dt', pageTitle());
+    return params;
+  }
+
+  function isCollectUrl(raw) {
+    try {
+      var parsed = new URL(String(raw), location.origin);
+      var host = parsed.hostname;
+      var analytics = /(^|\.)google-analytics\.com$/.test(host) || /(^|\.)analytics\.google\.com$/.test(host);
+      return analytics && parsed.pathname.indexOf('collect') !== -1;
+    } catch (ignore) { return false; }
+  }
+
+  function stripDroppedEvent(params) {
+    var drop = [];
+    params.forEach(function (value, key) {
+      if (key === 'en' || key.indexOf('ep.') === 0 || key.indexOf('epn.') === 0) drop.push(key);
+    });
+    drop.forEach(function (key) { params.delete(key); });
+    params.set('dl', pageLoc());
+    params.set('dr', ref);
+    params.set('dt', pageTitle());
+  }
+
+  function scrubCollectUrl(raw) {
+    var parsed = new URL(String(raw), location.origin);
+    parsed.hash = '';
+    if (!scrubParams(parsed.searchParams)) stripDroppedEvent(parsed.searchParams);
+    parsed.hash = '';
+    return parsed.toString();
+  }
+
+  function urlHasEvent(raw) {
+    try { return new URL(String(raw), location.origin).searchParams.has('en'); }
+    catch (ignore) { return false; }
+  }
+
+  // One GA4 event per line. URLSearchParams on the whole body would merge lines.
+  function scrubBody(text) {
+    var lines = String(text).split(/\r\n|\n|\r/);
+    var kept = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i]) continue;
+      var params = scrubParams(new URLSearchParams(lines[i]));
+      if (!params) continue;
+      kept.push(params.toString());
+    }
+    if (!kept.length) return null;
+    return kept.join('\n');
+  }
+
+  function readBody(body) {
+    if (body == null) return Promise.resolve(null);
+    if (typeof body === 'string') return Promise.resolve(body);
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) return Promise.resolve(body.toString());
+    if (typeof Blob !== 'undefined' && body instanceof Blob && body.text) return body.text();
+    if (typeof ArrayBuffer !== 'undefined' && body instanceof ArrayBuffer) return Promise.resolve(new TextDecoder().decode(body));
+    if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(body)) return Promise.resolve(new TextDecoder().decode(body));
+    return Promise.resolve(undefined);
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+    var sendBeacon = navigator.sendBeacon;
+    navigator.sendBeacon = function (url, data) {
+      if (!isCollectUrl(url)) return sendBeacon.call(navigator, url, data);
+      var text = null;
+      if (typeof data === 'string') text = data;
+      else if (typeof URLSearchParams !== 'undefined' && data instanceof URLSearchParams) text = data.toString();
+      else if (data) return true;
+      var next = scrubCollectUrl(url);
+      var body = text ? scrubBody(text) : null;
+      if (!urlHasEvent(next) && !body) return true;
+      return sendBeacon.call(navigator, next, body || '');
+    };
+  }
+  if (window.fetch) {
+    var fetchHit = window.fetch;
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url);
+      if (!url || !isCollectUrl(url)) return fetchHit.apply(window, arguments);
+      var bodySource;
+      if (init && Object.prototype.hasOwnProperty.call(init, 'body')) bodySource = readBody(init.body);
+      else if (typeof Request !== 'undefined' && input instanceof Request) bodySource = input.clone().text();
+      else bodySource = Promise.resolve(null);
+      return bodySource.then(function (text) {
+        if (text === undefined) return new Response();
+        var next = scrubCollectUrl(url);
+        var body = text ? scrubBody(text) : null;
+        if (!urlHasEvent(next) && !body) return new Response();
+        var nextInit = Object.assign({}, init || {});
+        if (typeof Request !== 'undefined' && input instanceof Request) {
+          if (!nextInit.method) nextInit.method = input.method;
+          if (!nextInit.headers) nextInit.headers = input.headers;
+          if (!nextInit.credentials && input.credentials) nextInit.credentials = input.credentials;
+          if (input.keepalive) nextInit.keepalive = true;
+        }
+        var method = nextInit.method || 'GET';
+        if (method === 'GET' || method === 'HEAD') delete nextInit.body;
+        else nextInit.body = body || '';
+        return fetchHit.call(window, next, nextInit);
+      }, function () { return new Response(); });
+    };
+  }
+  if (typeof XMLHttpRequest !== 'undefined') {
+    var xhrOpen = XMLHttpRequest.prototype.open;
+    var xhrSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      if (!isCollectUrl(url)) {
+        this.__rlCollect = '';
+        return xhrOpen.apply(this, arguments);
+      }
+      var next = scrubCollectUrl(url);
+      this.__rlCollect = next;
+      var args = Array.prototype.slice.call(arguments);
+      args[1] = next;
+      return xhrOpen.apply(this, args);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (!this.__rlCollect) return xhrSend.apply(this, arguments);
+      var text = null;
+      if (typeof body === 'string') text = body;
+      else if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) text = body.toString();
+      else if (body) return;
+      var scrubbed = text ? scrubBody(text) : null;
+      if (!urlHasEvent(this.__rlCollect) && !scrubbed) return;
+      return xhrSend.call(this, scrubbed || '');
+    };
+  }
+
+  gtag('set', {
+    page_location: loc,
+    page_title: title,
+    page_referrer: ref
+  });
+  gtag('config', 'G-DRVFEMV3E4', {
+    send_page_view: false,
+    page_location: loc,
+    page_title: title,
+    page_referrer: ref
+  });
+  gtag('event', 'page_view', {
+    page_location: loc,
+    page_title: title,
+    page_referrer: ref
+  });
+})();
+  </script>
   <meta name="theme-color" content="#1E5AA8">
   <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
   <link rel="apple-touch-icon" href="/images/icon-180.png">

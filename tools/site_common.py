@@ -5,6 +5,8 @@ Page agents never edit this file: describe a needed shared change in your report
 Copy, claims, colors and type follow The Rocklane Group Brand Foundation v2.
 See tools/DESIGN.md for the component guide.
 """
+import base64
+import hashlib
 import json
 import re
 
@@ -398,21 +400,22 @@ SERVICE_AREA = service_area()
 
 
 # ---------------------------------------------------------------- document chrome
-# GA4 measurement for the public marketing site. Not used under /portal/.
+# GA4 measurement. Public pages and the customer portal share this ID and loader.
+# Redirect stubs are not built by page(), so they never get a tag. An instant
+# refresh would otherwise record a page view and then the destination would too.
 GA_ID = "G-DRVFEMV3E4"
 
 
-def _ga_head(path):
-    """GA4 gtag.js for a public page, or "" for the customer area.
+def _is_portal_path(path):
+    """Customer portal and staff admin. /portal-terms is a public legal page."""
+    return path == "/portal" or path.startswith("/portal/")
 
-    Excluded: /portal and anything under /portal/ (customer portal and staff admin).
-    Included: /portal-terms, which is a public legal page and not under /portal/.
-    Redirect stubs are not built here, so they never get a tag. An instant refresh
-    would otherwise record a page view and then the destination would record another.
-    """
-    if path == "/portal" or path.startswith("/portal/"):
-        return ""
-    src = "https://www.googletagmanager.com/gtag/js?id=" + GA_ID
+
+def _ga_src():
+    return "https://www.googletagmanager.com/gtag/js?id=" + GA_ID
+
+
+def _public_ga_head(src):
     return """
   <!-- Google tag (gtag.js) -->
   <script async src="%s"></script>
@@ -422,6 +425,278 @@ def _ga_head(path):
     gtag('js', new Date());
     gtag('config', '%s');
   </script>""" % (src, GA_ID)
+
+
+def _portal_ga_js():
+    """Inline config for /portal and /portal/staff.
+
+    page_location is location.origin + location.pathname. The query string and
+    hash are never read, so an auth token or a job id in the URL cannot be sent.
+    page_title is Customer Portal or Staff Portal, not document.title.
+    page_referrer keeps only that URL's origin and pathname.
+
+    The Google tag also sends its own page_view from document.location (query
+    string included) and document.referrer. send_page_view does not turn that
+    hit off. Batched hits are one event per line in the POST body (fetch with
+    keepalive, or sendBeacon). Each line is scrubbed on its own. form_start and
+    form_submit lines are dropped. URL parameter values keep only origin and
+    pathname. A second page_view for the same path is dropped. This script does
+    not listen for pushState; portal screens change the hash, which is never
+    copied into a hit.
+    """
+    return r"""window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+(function () {
+  function pageLoc() { return location.origin + location.pathname; }
+  function pageTitle() {
+    return location.pathname.indexOf('/portal/staff') === 0 ? 'Staff Portal' : 'Customer Portal';
+  }
+  var ref = '';
+  try {
+    if (document.referrer) {
+      var referrerUrl = new URL(document.referrer);
+      ref = referrerUrl.origin + referrerUrl.pathname;
+    }
+  } catch (ignore) { ref = ''; }
+  var loc = pageLoc();
+  var title = pageTitle();
+  var lastPageView = '';
+
+  function originPath(value) {
+    try {
+      var parsed = new URL(value, location.origin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.origin + parsed.pathname;
+    } catch (ignore) { return ''; }
+  }
+
+  function scrubParams(params) {
+    var en = params.get('en') || '';
+    if (en === 'form_start' || en === 'form_submit') return null;
+    if (en === 'page_view') {
+      var signature = pageLoc() + ' ' + pageTitle();
+      if (signature === lastPageView) return null;
+      lastPageView = signature;
+    }
+    var entries = [];
+    params.forEach(function (value, key) { entries.push([key, value]); });
+    var drop = [];
+    entries.forEach(function (entry) {
+      var key = entry[0], value = entry[1];
+      if (key === 'dl' || key === 'dr' || key === 'dt') return;
+      if (key === 'uid' || key === 'user_id' || key.indexOf('user_data') !== -1) { drop.push(key); return; }
+      if (/^https?:\/\//i.test(value) || (value.charAt(0) === '/' && (value.indexOf('?') !== -1 || value.indexOf('#') !== -1))) {
+        var cleaned = originPath(value);
+        if (cleaned) params.set(key, cleaned);
+        else drop.push(key);
+        return;
+      }
+      if (value.indexOf('@') !== -1 || value.indexOf('?') !== -1 || value.indexOf('#') !== -1) drop.push(key);
+      else if (/oobCode|apiKey|access_token|id_token|refresh_token/i.test(value)) drop.push(key);
+    });
+    drop.forEach(function (key) { params.delete(key); });
+    params.set('dl', pageLoc());
+    params.set('dr', ref);
+    params.set('dt', pageTitle());
+    return params;
+  }
+
+  function isCollectUrl(raw) {
+    try {
+      var parsed = new URL(String(raw), location.origin);
+      var host = parsed.hostname;
+      var analytics = /(^|\.)google-analytics\.com$/.test(host) || /(^|\.)analytics\.google\.com$/.test(host);
+      return analytics && parsed.pathname.indexOf('collect') !== -1;
+    } catch (ignore) { return false; }
+  }
+
+  function stripDroppedEvent(params) {
+    var drop = [];
+    params.forEach(function (value, key) {
+      if (key === 'en' || key.indexOf('ep.') === 0 || key.indexOf('epn.') === 0) drop.push(key);
+    });
+    drop.forEach(function (key) { params.delete(key); });
+    params.set('dl', pageLoc());
+    params.set('dr', ref);
+    params.set('dt', pageTitle());
+  }
+
+  function scrubCollectUrl(raw) {
+    var parsed = new URL(String(raw), location.origin);
+    parsed.hash = '';
+    if (!scrubParams(parsed.searchParams)) stripDroppedEvent(parsed.searchParams);
+    parsed.hash = '';
+    return parsed.toString();
+  }
+
+  function urlHasEvent(raw) {
+    try { return new URL(String(raw), location.origin).searchParams.has('en'); }
+    catch (ignore) { return false; }
+  }
+
+  // One GA4 event per line. URLSearchParams on the whole body would merge lines.
+  function scrubBody(text) {
+    var lines = String(text).split(/\r\n|\n|\r/);
+    var kept = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i]) continue;
+      var params = scrubParams(new URLSearchParams(lines[i]));
+      if (!params) continue;
+      kept.push(params.toString());
+    }
+    if (!kept.length) return null;
+    return kept.join('\n');
+  }
+
+  function readBody(body) {
+    if (body == null) return Promise.resolve(null);
+    if (typeof body === 'string') return Promise.resolve(body);
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) return Promise.resolve(body.toString());
+    if (typeof Blob !== 'undefined' && body instanceof Blob && body.text) return body.text();
+    if (typeof ArrayBuffer !== 'undefined' && body instanceof ArrayBuffer) return Promise.resolve(new TextDecoder().decode(body));
+    if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(body)) return Promise.resolve(new TextDecoder().decode(body));
+    return Promise.resolve(undefined);
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+    var sendBeacon = navigator.sendBeacon;
+    navigator.sendBeacon = function (url, data) {
+      if (!isCollectUrl(url)) return sendBeacon.call(navigator, url, data);
+      var text = null;
+      if (typeof data === 'string') text = data;
+      else if (typeof URLSearchParams !== 'undefined' && data instanceof URLSearchParams) text = data.toString();
+      else if (data) return true;
+      var next = scrubCollectUrl(url);
+      var body = text ? scrubBody(text) : null;
+      if (!urlHasEvent(next) && !body) return true;
+      return sendBeacon.call(navigator, next, body || '');
+    };
+  }
+  if (window.fetch) {
+    var fetchHit = window.fetch;
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url);
+      if (!url || !isCollectUrl(url)) return fetchHit.apply(window, arguments);
+      var bodySource;
+      if (init && Object.prototype.hasOwnProperty.call(init, 'body')) bodySource = readBody(init.body);
+      else if (typeof Request !== 'undefined' && input instanceof Request) bodySource = input.clone().text();
+      else bodySource = Promise.resolve(null);
+      return bodySource.then(function (text) {
+        if (text === undefined) return new Response();
+        var next = scrubCollectUrl(url);
+        var body = text ? scrubBody(text) : null;
+        if (!urlHasEvent(next) && !body) return new Response();
+        var nextInit = Object.assign({}, init || {});
+        if (typeof Request !== 'undefined' && input instanceof Request) {
+          if (!nextInit.method) nextInit.method = input.method;
+          if (!nextInit.headers) nextInit.headers = input.headers;
+          if (!nextInit.credentials && input.credentials) nextInit.credentials = input.credentials;
+          if (input.keepalive) nextInit.keepalive = true;
+        }
+        var method = nextInit.method || 'GET';
+        if (method === 'GET' || method === 'HEAD') delete nextInit.body;
+        else nextInit.body = body || '';
+        return fetchHit.call(window, next, nextInit);
+      }, function () { return new Response(); });
+    };
+  }
+  if (typeof XMLHttpRequest !== 'undefined') {
+    var xhrOpen = XMLHttpRequest.prototype.open;
+    var xhrSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      if (!isCollectUrl(url)) {
+        this.__rlCollect = '';
+        return xhrOpen.apply(this, arguments);
+      }
+      var next = scrubCollectUrl(url);
+      this.__rlCollect = next;
+      var args = Array.prototype.slice.call(arguments);
+      args[1] = next;
+      return xhrOpen.apply(this, args);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (!this.__rlCollect) return xhrSend.apply(this, arguments);
+      var text = null;
+      if (typeof body === 'string') text = body;
+      else if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) text = body.toString();
+      else if (body) return;
+      var scrubbed = text ? scrubBody(text) : null;
+      if (!urlHasEvent(this.__rlCollect) && !scrubbed) return;
+      return xhrSend.call(this, scrubbed || '');
+    };
+  }
+
+  gtag('set', {
+    page_location: loc,
+    page_title: title,
+    page_referrer: ref
+  });
+  gtag('config', 'GA_MEASUREMENT_ID', {
+    send_page_view: false,
+    page_location: loc,
+    page_title: title,
+    page_referrer: ref
+  });
+  gtag('event', 'page_view', {
+    page_location: loc,
+    page_title: title,
+    page_referrer: ref
+  });
+})();
+""".replace("GA_MEASUREMENT_ID", GA_ID)
+
+
+def _portal_ga_script_text():
+    """Exact text node of the inline portal tag. The CSP hash is of these bytes."""
+    return "\n" + _portal_ga_js() + "  "
+
+
+def _csp_sha256(text):
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return "sha256-" + base64.b64encode(digest).decode("ascii")
+
+
+def portal_csp():
+    """Portal Content-Security-Policy, plus the hosts and script hash the GA4 tag needs.
+
+    The Firebase, Apps Script, YouTube and font sources are unchanged. The inline
+    config is allowed by hash, not by unsafe-inline. connect-src allows the
+    googletagmanager.com loader and the google-analytics.com collect hosts.
+    img-src does not, so an image-pixel fallback cannot send a hit.
+    """
+    sha = _csp_sha256(_portal_ga_script_text())
+    return (
+        "default-src 'self'; "
+        "script-src 'self' https://www.gstatic.com https://www.googletagmanager.com '%s'; "
+        "connect-src 'self' https://*.googleapis.com https://script.google.com "
+        "https://script.googleusercontent.com https://www.googletagmanager.com "
+        "https://*.google-analytics.com https://*.analytics.google.com; "
+        "frame-src https://www.youtube-nocookie.com https://*.firebaseapp.com; "
+        "img-src 'self' data: blob:; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'"
+    ) % sha
+
+
+def _portal_ga_head(src):
+    return (
+        "\n  <!-- Google tag (gtag.js) -->\n"
+        '  <script async src="%s"></script>\n'
+        "  <script>%s</script>"
+    ) % (src, _portal_ga_script_text())
+
+
+def _ga_head(path):
+    """GA4 gtag.js. Portal pages get the sanitized snippet; every other page() gets the public one.
+
+    /portal-terms is a public legal page and not under /portal/. Redirect stubs are
+    not built here, so they stay untagged.
+    """
+    src = _ga_src()
+    if _is_portal_path(path):
+        return _portal_ga_head(src)
+    return _public_ga_head(src)
 
 
 def page(path, title, desc, body, current, head="", scripts="", index=True, css=""):
@@ -435,13 +710,15 @@ def page(path, title, desc, body, current, head="", scripts="", index=True, css=
     schema = json.dumps(SCHEMA, indent=2)
     style = f"\n  <style>\n{css.strip()}\n  </style>" if css.strip() else ""
     ga = _ga_head(path)
+    # Portal CSP lives in `head` and must be parsed before the Google tag.
+    ga_early, ga_late = ("", ga) if _is_portal_path(path) else (ga, "")
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">{ga}
+  <meta name="viewport" content="width=device-width, initial-scale=1">{ga_early}
   <title>{title}</title>
-  <meta name="description" content="{desc}">{meta_idx}{head}
+  <meta name="description" content="{desc}">{meta_idx}{head}{ga_late}
   <meta name="theme-color" content="#1E5AA8">
   <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
   <link rel="apple-touch-icon" href="/images/icon-180.png">
