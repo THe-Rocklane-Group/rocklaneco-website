@@ -68,9 +68,20 @@ Drive, Gmail, Sheets) and YouTube.
 
 ### 2. Apps Script (email + files)
 
-> **Done Nov 6, 2026.** Project *Rocklane Portal Service* in justin.reddick@rocklaneco.com's Drive. It runs as Justin, so
-> emails are sent from justin.reddick@rocklaneco.com as "Rocklane Co.", with replies going to rocklane@rocklaneco.com.
-> The private Drive folder is *Rocklane Portal Files (private)*, and the log is the *Rocklane Website Requests* sheet.
+> **Done Nov 6, 2026.** Project *Rocklane Portal Service* in justin.reddick@rocklaneco.com's Drive. The web app
+> runs as the account that deployed it (`executeAs: USER_DEPLOYING` in `apps-script/appsscript.json`). That
+> account is still justin.reddick@rocklaneco.com, so MailApp's From address is justin.reddick@rocklaneco.com and
+> the display name is "Rocklane Co." MailApp cannot choose a different From. `noReply: true` would send as
+> noreply@rocklaneco.com, but Google ignores Reply-To when that option is set, and the office notices set
+> Reply-To to the customer. The private Drive folder is *Rocklane Portal Files (private)*, and the log is the
+> *Rocklane Website Requests* sheet.
+>
+> Office mail from this script (estimate requests, portal signups, customer uploads) is addressed only to
+> rocklane@rocklaneco.com. The estimate form and the portal signup form do not email the person who submitted
+> them. Staff can still email the customers listed on a job. To make From be rocklane@rocklaneco.com, add that
+> address as a Gmail "Send mail as" alias on the deploying account and then set GmailApp's `from` — or create
+> the deployment under rocklane@rocklaneco.com, share the existing Drive folder and Sheet with that account,
+> copy the script properties, and put the new `/exec` URL in `portal/config.js`.
 
 1. Go to https://script.google.com and click **New project**. Name it `Rocklane Portal Service`.
 2. Paste `apps-script/Code.gs` into `Code.gs`. Under *Project Settings*, check **Show "appsscript.json"**,
@@ -84,7 +95,9 @@ Drive, Gmail, Sheets) and YouTube.
    go live a minute later.
 
 When you change `Code.gs` later: **Deploy → Manage deployments → Edit → Version: New version → Deploy**.
-That keeps the same URL.
+That keeps the same URL. The copy of `Code.gs` in this repository does not run until that new version is
+deployed. Until then, the live web app keeps the previous script, including any submitter auto-reply.
+Check the mail rules without sending email: `node tools/check_estimate_mail.mjs`.
 
 ## Security and business practices built in
 
@@ -100,7 +113,7 @@ That keeps the same URL.
 - Job records can't be deleted from the portal (mark them Complete instead). That keeps records for the
   warranty period. Updates and activity are timestamped by the server in Eastern time.
 - The estimate form has spam protection (hidden field, timing check, rate limits). Requests are logged
-  to a Google Sheet as well as emailed.
+  to a Google Sheet and emailed only to rocklane@rocklaneco.com. The person who submitted the form is not emailed.
 - The privacy policy and portal terms on the site describe all of this. Have them reviewed by counsel
   before launch.
 
